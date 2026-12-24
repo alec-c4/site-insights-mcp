@@ -1,10 +1,10 @@
 /** Minimal server-rendered pages for the authorization flow. */
 
-function esc(value: string): string {
+export function esc(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 }
 
-function layout(title: string, body: string): string {
+export function layout(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -14,7 +14,7 @@ function layout(title: string, body: string): string {
 <title>${esc(title)}</title>
 <style>
   :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }
-  body { max-width: 28rem; margin: 10vh auto; padding: 0 1.25rem; line-height: 1.5; }
+  body { max-width: 40rem; margin: 10vh auto; padding: 0 1.25rem; line-height: 1.5; }
   .card { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 12px; padding: 1.5rem; }
   h1 { font-size: 1.25rem; margin-top: 0; }
   code { font-size: .9em; }

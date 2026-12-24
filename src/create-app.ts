@@ -10,6 +10,7 @@ import { createGoogleIdentity, type GoogleIdentity } from "./oauth/google-identi
 import { baseUrl, MCP_PATH, oauthRoutes, resourceUrl, SCOPE } from "./oauth/server.js";
 import { TokenService } from "./oauth/tokens.js";
 import { registerTools } from "./tools/index.js";
+import { homePage, privacyPage } from "./public-pages.js";
 
 export const SERVER_NAME = "site-insights-mcp";
 export const SERVER_VERSION = "0.1.0";
@@ -65,14 +66,21 @@ export function createApp(deps: AppDeps): Hono {
 
   const app = new Hono();
 
-  app.get("/", (c) =>
-    c.json({
+  app.get("/", (c) => {
+    const base = baseUrl(config, c.req.raw);
+    const info = {
       name: SERVER_NAME,
       version: SERVER_VERSION,
       description: "Read-only MCP server for Google Analytics 4 and Google Search Console.",
-      mcp: baseUrl(config, c.req.raw) + MCP_PATH,
-    }),
-  );
+      mcp: base + MCP_PATH,
+    };
+    if ((c.req.header("accept") ?? "").includes("text/html")) {
+      return c.html(homePage({ host: new URL(base).host, mcpUrl: info.mcp, contact: config.privacyContact }));
+    }
+    return c.json(info);
+  });
+
+  app.get("/privacy", (c) => c.html(privacyPage({ host: new URL(baseUrl(config, c.req.raw)).host, contact: config.privacyContact })));
 
   app.route(
     "/",

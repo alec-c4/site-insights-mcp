@@ -29,6 +29,8 @@ export interface Config {
   ga4PropertyId?: string;
   /** Default Search Console property, e.g. "sc-domain:example.com" or "https://example.com/". */
   gscSiteUrl?: string;
+  /** Optional contact shown on the home and privacy pages. */
+  privacyContact?: string;
   /** Lifetimes in seconds. */
   accessTokenTtl: number;
   refreshTokenTtl: number;
@@ -93,6 +95,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     googleCredentialsJson: env.GOOGLE_SERVICE_ACCOUNT_JSON || undefined,
     ga4PropertyId: env.GA4_PROPERTY_ID?.replace(/^properties\//, "") || undefined,
     gscSiteUrl: env.GSC_SITE_URL || undefined,
+    privacyContact: env.PRIVACY_CONTACT || undefined,
     accessTokenTtl: int(env.ACCESS_TOKEN_TTL_SECONDS, 3600),
     refreshTokenTtl: int(env.REFRESH_TOKEN_TTL_SECONDS, 30 * 24 * 3600),
   };

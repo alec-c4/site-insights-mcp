@@ -64,7 +64,7 @@ You need a Google account that can read the GA4 property and the Search Console 
 
 ### 2. OAuth consent screen and client
 
-1. **Google Auth Platform → Branding:** set an app name and support e-mail.
+1. **Google Auth Platform → Branding:** set an app name and support e-mail. Use `https://<your-deployment>/` as the home page and `https://<your-deployment>/privacy` as the privacy policy (both are served by this server), and add `<your-deployment>` under **Authorized domains**.
 2. **Audience:** user type **External**, then **Publish app** (move it to *In production*). Without publishing, Google expires the sign-in after 7 days. The app stays unverified, so Google shows an "app isn't verified" screen once when you sign in: choose **Advanced → Go to … (unsafe)**. Unverified apps are limited to 100 users, which is plenty for personal use.
 3. **Data Access → Add or remove scopes:** add `.../auth/analytics.readonly` and `.../auth/webmasters.readonly` (plus `openid` and `email`, which are there by default).
 4. **Clients → Create client → Web application.** Add the authorized redirect URI `https://<your-deployment>/oauth/google/callback`. Copy the client ID and secret right away; the secret is shown only once.

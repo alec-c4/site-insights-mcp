@@ -35,6 +35,22 @@ describe("discovery", () => {
   });
 });
 
+describe("public pages", () => {
+  it("serves a home page for browsers and JSON for clients", async () => {
+    const app = makeApp();
+    const html = await req(app, "/", { headers: { accept: "text/html" } });
+    expect(html.headers.get("content-type")).toContain("text/html");
+    expect(await html.text()).toContain(`${BASE}/mcp`);
+    const json = (await (await req(app, "/")).json()) as { mcp: string };
+    expect(json.mcp).toBe(`${BASE}/mcp`);
+  });
+
+  it("serves a privacy policy that names the scopes and Limited Use", async () => {
+    const text = await (await req(makeApp(), "/privacy")).text();
+    for (const s of ["analytics.readonly", "webmasters.readonly", "Limited Use", "not stored"]) expect(text).toContain(s);
+  });
+});
+
 describe("dynamic client registration", () => {
   it("accepts the Claude callback and loopback redirects", async () => {
     const app = makeApp();
