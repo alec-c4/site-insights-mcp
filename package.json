@@ -1,0 +1,32 @@
+{
+  "name": "site-insights-mcp",
+  "version": "0.1.0",
+  "description": "Read-only remote MCP server for Google Analytics 4 and Google Search Console, deployable to Vercel, with built-in OAuth for Claude and other MCP clients.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/dev.ts",
+    "start": "tsx src/dev.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["mcp", "model-context-protocol", "google-analytics", "ga4", "search-console", "vercel", "oauth", "claude"],
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "google-auth-library": "^11.4.1",
+    "hono": "^5.0.5",
+    "jose": "^6.3.1",
+    "mcp-handler": "^2.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
