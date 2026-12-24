@@ -108,7 +108,7 @@ Then try: *"Use site_snapshot for the last 28 days and suggest five topics worth
 ```bash
 npm install
 cp .env.example .env   # fill it in
-node --env-file=.env --import tsx src/dev.ts   # http://localhost:3000/mcp
+node --env-file=.env --import tsx scripts/dev.ts   # http://localhost:3000/mcp
 npm test               # unit and HTTP tests, no Google account needed
 npm run typecheck
 ```
@@ -120,7 +120,7 @@ Locally the server uses `http://localhost:3000` as its issuer, so add `http://lo
 ```
 src/
   index.ts             Vercel entry: default-exported Hono app
-  app.ts               routes, MCP handler and bearer token check
+  create-app.ts        routes, MCP handler and bearer token check
   config.ts            environment variables
   analytics.ts         reports: top pages, sources, opportunities, snapshot
   dates.ts             periods and previous-period comparison
@@ -128,6 +128,7 @@ src/
   google/              GA4 Data API and Search Console API over REST (one module per data source)
   oauth/               authorization server: metadata, DCR, CIMD, consent, Google sign-in, tokens
 test/                  vitest suites with a fake Google API
+scripts/dev.ts         local development server
 ```
 
 ## Adding a data source

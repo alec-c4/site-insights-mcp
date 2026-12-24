@@ -8,14 +8,24 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "tsx watch src/dev.ts",
-    "start": "tsx src/dev.ts",
+    "dev": "tsx watch scripts/dev.ts",
+    "start": "tsx scripts/dev.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p tsconfig.test.json"
   },
-  "keywords": ["mcp", "model-context-protocol", "google-analytics", "ga4", "search-console", "vercel", "oauth", "claude"],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "google-analytics",
+    "ga4",
+    "search-console",
+    "vercel",
+    "oauth",
+    "claude"
+  ],
   "dependencies": {
     "@modelcontextprotocol/server": "^2.6.0",
+    "@types/node": "^26.6.12",
     "google-auth-library": "^11.4.1",
     "hono": "^5.0.5",
     "jose": "^6.3.1",
@@ -24,7 +34,6 @@
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.13",
-    "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
