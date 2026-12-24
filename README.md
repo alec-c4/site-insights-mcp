@@ -64,8 +64,10 @@ You need a Google account that can read the GA4 property and the Search Console 
 
 ### 2. OAuth consent screen and client
 
-1. **Google Auth Platform → Branding:** set an app name and support e-mail. Use `https://<your-deployment>/` as the home page and `https://<your-deployment>/privacy` as the privacy policy (both are served by this server), and add `<your-deployment>` under **Authorized domains**.
-2. **Audience:** user type **External**, then **Publish app** (move it to *In production*). Without publishing, Google expires the sign-in after 7 days. The app stays unverified, so Google shows an "app isn't verified" screen once when you sign in: choose **Advanced → Go to … (unsafe)**. Unverified apps are limited to 100 users, which is plenty for personal use.
+1. **Google Auth Platform → Branding:** set an app name and support e-mail. Use `https://<your-deployment>/` as the home page and `https://<your-deployment>/privacy` as the privacy policy (both are served by this server). Branding verification needs a domain you can verify in Search Console, so it only passes on your own domain (for example `mcp.example.com` pointed at Vercel). A `*.vercel.app` address can't be verified; that's fine for the testing setup below.
+2. **Audience:** user type **External**, keep the app in **Testing**, and add every Google account from `ALLOWED_EMAILS` under **Test users**. This is the simplest setup and needs no verification. The catch: Google expires the sign-in of a testing app after 7 days, so Claude asks you to connect again once a week.
+
+   To avoid the weekly sign-in, serve the server from your own domain, pass branding verification and **Publish app** (*In production*). The app stays unverified for the sensitive scopes, so Google shows an "app isn't verified" screen once when you sign in: choose **Advanced → Go to … (unsafe)**. Unverified apps are limited to 100 users, which is plenty for personal use.
 3. **Data Access → Add or remove scopes:** add `.../auth/analytics.readonly` and `.../auth/webmasters.readonly` (plus `openid` and `email`, which are there by default).
 4. **Clients → Create client → Web application.** Add the authorized redirect URI `https://<your-deployment>/oauth/google/callback`. Copy the client ID and secret right away; the secret is shown only once.
 
@@ -96,6 +98,14 @@ claude mcp add --transport http site-insights https://<your-deployment>/mcp
 ```
 
 Then try: *"Use site_snapshot for the last 28 days and suggest five topics worth writing about."*
+
+## Troubleshooting
+
+- **"Access blocked: … has not completed the Google verification process"** when you sign in: the app is in *Testing* and your account is not in **Audience → Test users**. Add it and connect again.
+- **"Your privacy policy page … does not have sufficient content"** in Branding: point the privacy policy at `https://<your-deployment>/privacy`, not at your site's home page.
+- **Claude asks to connect again after a week:** expected for an app in *Testing*; see step 2 of the OAuth setup.
+- **"This email doesn't match a Google Account"** when adding a service account to GA4 or Search Console: a known Google issue with new service accounts. Use the default setup with your own account.
+- **Most page views show the path `/`:** the analytics tag on your site reports a stale address, not this server. A common cause is a tag manager running in a web worker (for example Partytown) on a site that changes pages without a full reload (Astro view transitions, single-page apps): the worker keeps the address of the first page. Load the tag on the main thread, or send the page address with each page view. To check, open DevTools → Network, filter by `collect`, follow a link on your site and look at the `dl` parameter of the new request.
 
 ## Local development
 
