@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorize, exchange, makeApp, req } from "./helpers.js";
+import { OWNER, authorize, exchange, form, makeApp, req, revokedGoogleTokens } from "./helpers.js";
 import { fakeGoogleFetch } from "./fake-google.js";
 
 async function call(app: ReturnType<typeof makeApp>, token: string, name: string, args: Record<string, unknown>) {
@@ -40,7 +40,7 @@ describe("MCP tools over HTTP", () => {
     const app = makeApp({ fetch: fetchImpl });
     const out = await call(app, await tokenFor(app), "gsc_top_queries", {});
     expect(out.result.isError).toBe(true);
-    expect(out.result.content[0]!.text).toMatch(/service account is added as a user/);
+    expect(out.result.content[0]!.text).toMatch(/connected account can read this Search Console property/);
   });
 
   it("ga_run_report builds filters and ordering", async () => {
@@ -66,5 +66,35 @@ describe("MCP tools over HTTP", () => {
     const app = makeApp();
     const out = await call(app, await tokenFor(app), "ga_run_report", { metrics: [] });
     expect(out.result.isError).toBe(true);
+  });
+
+  it("reads Google data as the signed-in user", async () => {
+    const { fetchImpl, calls } = fakeGoogleFetch({ gsc: () => [] });
+    const app = makeApp({ fetch: fetchImpl });
+    const token = await tokenFor(app);
+    // The access token is encrypted: the Google refresh token is not readable in it.
+    expect(Buffer.from(token.split(".").join(""), "base64url").toString("latin1")).not.toContain(`grt-${OWNER}`);
+    await call(app, token, "gsc_list_sites", {});
+    expect(calls.at(-1)!.auth).toBe(`Bearer gat-${OWNER}`);
+  });
+
+  it("uses the service account when one is configured", async () => {
+    const { fetchImpl, calls } = fakeGoogleFetch({});
+    const app = makeApp({ fetch: fetchImpl, serviceAccount: true });
+    await call(app, await tokenFor(app), "gsc_list_sites", {});
+    expect(calls.at(-1)!.auth).toBe("Bearer service-account-token");
+  });
+
+  it("asks the client to sign in again once Google access is revoked", async () => {
+    const app = makeApp();
+    const flow = await authorize(app, { email: "second@example.com" });
+    const { refresh_token } = (await (await exchange(app, flow)).json()) as { refresh_token: string };
+    revokedGoogleTokens.add("grt-second@example.com");
+    try {
+      const res = await req(app, "/token", form({ grant_type: "refresh_token", refresh_token }));
+      expect(((await res.json()) as { error: string }).error).toBe("invalid_grant");
+    } finally {
+      revokedGoogleTokens.delete("grt-second@example.com");
+    }
   });
 });

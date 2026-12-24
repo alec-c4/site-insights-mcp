@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { countries, opportunities, siteSnapshot, topPages, topQueries, trafficSources, type Services } from "../analytics.js";
 import { resolveRange } from "../dates.js";
@@ -7,8 +7,8 @@ import type { Ga4Api } from "../google/ga4.js";
 import type { GscApi } from "../google/gsc.js";
 
 export interface ToolDeps {
-  ga: Ga4Api;
-  gsc: GscApi;
+  /** API clients authorized for the caller of the current request. */
+  apisFor: (authInfo?: AuthInfo) => { ga: Ga4Api; gsc: GscApi };
   defaultPropertyId?: string;
   defaultSiteUrl?: string;
 }
@@ -45,7 +45,10 @@ async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
   }
 }
 
+type Ctx = { http?: { authInfo?: AuthInfo } };
+
 export function registerTools(server: McpServer, deps: ToolDeps): void {
+  const apis = (ctx: Ctx) => deps.apisFor(ctx.http?.authInfo);
   const pid = (id?: string) => {
     const value = id ?? deps.defaultPropertyId;
     if (!value) throw new Error("No GA4 property: pass propertyId or set GA4_PROPERTY_ID on the server.");
@@ -68,13 +71,13 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       inputSchema: z.object({ ...range, limit: limit(10, 50), propertyId, siteUrl }),
       annotations: READ_ONLY,
     },
-    async (args) =>
+    async (args, ctx) =>
       run(() => {
         const services: Services = {};
         const p = args.propertyId ?? deps.defaultPropertyId;
         const s = args.siteUrl ?? deps.defaultSiteUrl;
-        if (p) services.ga = { api: deps.ga, propertyId: p };
-        if (s) services.gsc = { api: deps.gsc, siteUrl: s };
+        if (p) services.ga = { api: apis(ctx).ga, propertyId: p };
+        if (s) services.gsc = { api: apis(ctx).gsc, siteUrl: s };
         return siteSnapshot(services, args);
       }),
   );
@@ -87,7 +90,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       inputSchema: z.object({ ...range, limit: limit(20, 500), pathContains: z.string().optional().describe("Only pages whose path contains this text."), propertyId }),
       annotations: READ_ONLY,
     },
-    async (args) => run(() => topPages(deps.ga, pid(args.propertyId), args)),
+    async (args, ctx) => run(() => topPages(apis(ctx).ga, pid(args.propertyId), args)),
   );
 
   server.registerTool(
@@ -103,7 +106,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       }),
       annotations: READ_ONLY,
     },
-    async (args) => run(() => trafficSources(deps.ga, pid(args.propertyId), args)),
+    async (args, ctx) => run(() => trafficSources(apis(ctx).ga, pid(args.propertyId), args)),
   );
 
   server.registerTool(
@@ -114,7 +117,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       inputSchema: z.object({ ...range, limit: limit(20, 500), includeLanguage: z.boolean().optional(), propertyId }),
       annotations: READ_ONLY,
     },
-    async (args) => run(() => countries(deps.ga, pid(args.propertyId), args)),
+    async (args, ctx) => run(() => countries(apis(ctx).ga, pid(args.propertyId), args)),
   );
 
   const stringFilter = z.object({
@@ -146,7 +149,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       }),
       annotations: READ_ONLY,
     },
-    async (args) =>
+    async (args, ctx) =>
       run(async () => {
         const dateRange = resolveRange(args, { lagDays: 1 });
         const expressions = (args.filters ?? []).map((f) => {
@@ -155,7 +158,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
         });
         const sortField = args.orderBy?.field ?? args.metrics[0]!;
         const isMetric = args.metrics.includes(sortField);
-        const report = await deps.ga.runReport(pid(args.propertyId), {
+        const report = await apis(ctx).ga.runReport(pid(args.propertyId), {
           dateRanges: [dateRange],
           dimensions: args.dimensions.map((name) => ({ name })),
           metrics: args.metrics.map((name) => ({ name })),
@@ -176,9 +179,9 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       inputSchema: z.object({ search: z.string().optional().describe("Only names or labels containing this text (case-insensitive)."), propertyId }),
       annotations: READ_ONLY,
     },
-    async (args) =>
+    async (args, ctx) =>
       run(async () => {
-        const meta = await deps.ga.getMetadata(pid(args.propertyId));
+        const meta = await apis(ctx).ga.getMetadata(pid(args.propertyId));
         const q = args.search?.toLowerCase();
         const match = (m: { apiName: string; uiName?: string }) => !q || m.apiName.toLowerCase().includes(q) || (m.uiName ?? "").toLowerCase().includes(q);
         return { dimensions: meta.dimensions.filter(match), metrics: meta.metrics.filter(match) };
@@ -189,11 +192,11 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
     "gsc_list_sites",
     {
       title: "Search Console: sites",
-      description: "Lists the Search Console properties the server's service account can read.",
+      description: "Lists the Search Console properties the connected Google account can read.",
       inputSchema: z.object({}),
       annotations: READ_ONLY,
     },
-    async () => run(() => deps.gsc.listSites()),
+    async (_args, ctx) => run(() => apis(ctx).gsc.listSites()),
   );
 
   server.registerTool(
@@ -210,7 +213,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       }),
       annotations: READ_ONLY,
     },
-    async (args) => run(() => topQueries(deps.gsc, site(args.siteUrl), args)),
+    async (args, ctx) => run(() => topQueries(apis(ctx).gsc, site(args.siteUrl), args)),
   );
 
   server.registerTool(
@@ -230,7 +233,7 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       }),
       annotations: READ_ONLY,
     },
-    async (args) => run(() => opportunities(deps.gsc, site(args.siteUrl), args)),
+    async (args, ctx) => run(() => opportunities(apis(ctx).gsc, site(args.siteUrl), args)),
   );
 
   const dimension = z.enum(["query", "page", "country", "device", "date", "searchAppearance"]);
@@ -260,10 +263,10 @@ export function registerTools(server: McpServer, deps: ToolDeps): void {
       }),
       annotations: READ_ONLY,
     },
-    async (args) =>
+    async (args, ctx) =>
       run(async () => {
         const dateRange = resolveRange(args, { lagDays: 3 });
-        const rows = await deps.gsc.query(site(args.siteUrl), {
+        const rows = await apis(ctx).gsc.query(site(args.siteUrl), {
           ...dateRange,
           dimensions: args.dimensions,
           ...(args.filters?.length ? { dimensionFilterGroups: [{ groupType: "and", filters: args.filters }] } : {}),

@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { generateProtectedResourceMetadata, getPublicOrigin } from "mcp-handler";
 import type { Config } from "../config.js";
 import { ClientError, ClientRegistry, displayHost, type ResolvedClient } from "./clients.js";
-import type { GoogleIdentity } from "./google-identity.js";
+import { GoogleGrantRevokedError, type GoogleIdentity } from "./google-identity.js";
 import { consentPage, errorPage } from "./pages.js";
 import { isValidChallenge, verifyPkce } from "./pkce.js";
 import type { TokenService } from "./tokens.js";
@@ -187,8 +187,9 @@ export function oauthRoutes(deps: OAuthDeps): Hono {
     }
 
     let email: string;
+    let googleRefreshToken: string | undefined;
     try {
-      ({ email } = await google.signIn({ code: q.code, redirectUri: issuer + GOOGLE_CALLBACK_PATH, nonce: pending.nonce }));
+      ({ email, refreshToken: googleRefreshToken } = await google.signIn({ code: q.code, redirectUri: issuer + GOOGLE_CALLBACK_PATH, nonce: pending.nonce }));
     } catch (err) {
       console.error("Google sign-in failed:", (err as Error).message);
       return c.redirect(redirectWith(pending.ru, { error: "access_denied", error_description: "Google sign-in failed.", state: pending.st, iss: issuer }));
@@ -198,7 +199,11 @@ export function oauthRoutes(deps: OAuthDeps): Hono {
       return c.redirect(redirectWith(pending.ru, { error: "access_denied", error_description: "This account is not allowed.", state: pending.st, iss: issuer }));
     }
 
-    const code = await tokens.seal({ cid: pending.cid, ru: pending.ru, cc: pending.cc, sub: email, sc: SCOPE }, "code", CODE_TTL);
+    const code = await tokens.seal(
+      { cid: pending.cid, ru: pending.ru, cc: pending.cc, sub: email, sc: SCOPE, ...(googleRefreshToken ? { grt: googleRefreshToken } : {}) },
+      "code",
+      CODE_TTL,
+    );
     return c.redirect(redirectWith(pending.ru, { code, state: pending.st, iss: issuer }));
   });
 
@@ -206,9 +211,9 @@ export function oauthRoutes(deps: OAuthDeps): Hono {
     const { resource, tokens } = ctx(c);
     const body = await form(c);
 
-    const issue = async (sub: string, clientId: string) => {
-      const accessToken = await tokens.signAccessToken({ sub, client_id: clientId, scope: SCOPE }, resource, config.accessTokenTtl);
-      const refreshToken = await tokens.seal({ sub, cid: clientId, sc: SCOPE }, "refresh", config.refreshTokenTtl);
+    const issue = async (sub: string, clientId: string, grt?: string) => {
+      const accessToken = await tokens.signAccessToken({ sub, client_id: clientId, scope: SCOPE, grt }, resource, config.accessTokenTtl);
+      const refreshToken = await tokens.seal({ sub, cid: clientId, sc: SCOPE, ...(grt ? { grt } : {}) }, "refresh", config.refreshTokenTtl);
       c.header("Cache-Control", "no-store");
       c.header("Pragma", "no-cache");
       return c.json({
@@ -225,7 +230,7 @@ export function oauthRoutes(deps: OAuthDeps): Hono {
     }
 
     if (body.grant_type === "authorization_code") {
-      let code: { cid: string; ru: string; cc: string; sub: string };
+      let code: { cid: string; ru: string; cc: string; sub: string; grt?: string };
       try {
         code = await tokens.unseal<typeof code & Record<string, unknown>>(body.code ?? "", "code");
       } catch {
@@ -235,11 +240,11 @@ export function oauthRoutes(deps: OAuthDeps): Hono {
       if (body.redirect_uri !== code.ru) return tokenError(c, "invalid_grant", "redirect_uri does not match.");
       if (!verifyPkce(body.code_verifier, code.cc)) return tokenError(c, "invalid_grant", "PKCE verification failed.");
       if (!config.allowedEmails.includes(code.sub)) return tokenError(c, "invalid_grant", "Account is no longer allowed.");
-      return issue(code.sub, code.cid);
+      return issue(code.sub, code.cid, code.grt);
     }
 
     if (body.grant_type === "refresh_token") {
-      let refresh: { sub: string; cid: string };
+      let refresh: { sub: string; cid: string; grt?: string };
       try {
         refresh = await tokens.unseal<typeof refresh & Record<string, unknown>>(body.refresh_token ?? "", "refresh");
       } catch {
@@ -247,7 +252,16 @@ export function oauthRoutes(deps: OAuthDeps): Hono {
       }
       if (body.client_id && body.client_id !== refresh.cid) return tokenError(c, "invalid_grant", "Refresh token was issued to another client.");
       if (!config.allowedEmails.includes(refresh.sub)) return tokenError(c, "invalid_grant", "Account is no longer allowed.");
-      return issue(refresh.sub, refresh.cid);
+      if (refresh.grt) {
+        // If the user revoked Google access, make the client sign in again instead of failing every tool call.
+        try {
+          await google.refresh(refresh.grt);
+        } catch (err) {
+          if (err instanceof GoogleGrantRevokedError) return tokenError(c, "invalid_grant", "Google access was revoked. Sign in again.");
+          console.warn("Could not check Google access during refresh:", (err as Error).message);
+        }
+      }
+      return issue(refresh.sub, refresh.cid, refresh.grt);
     }
 
     return tokenError(c, "unsupported_grant_type", "Supported grant types: authorization_code, refresh_token.");

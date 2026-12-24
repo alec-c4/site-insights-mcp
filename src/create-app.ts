@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { Config } from "./config.js";
-import { serviceAccountTokenProvider, type AccessTokenProvider } from "./google/client.js";
+import { serviceAccountTokenProvider, UserTokenCache, type AccessTokenProvider } from "./google/client.js";
 import { Ga4Api } from "./google/ga4.js";
 import { GscApi } from "./google/gsc.js";
 import { ClientRegistry } from "./oauth/clients.js";
@@ -18,16 +18,37 @@ export interface AppDeps {
   config: Config;
   /** Overrides for tests. */
   google?: GoogleIdentity;
-  googleToken?: AccessTokenProvider;
+  /** Replaces the service account provider (tests). */
+  serviceAccountToken?: AccessTokenProvider;
   fetch?: typeof fetch;
 }
 
 export function createApp(deps: AppDeps): Hono {
   const { config } = deps;
   const fetchImpl = deps.fetch ?? fetch;
-  const googleToken = deps.googleToken ?? serviceAccountTokenProvider(config.googleCredentialsJson);
-  const ga = new Ga4Api(googleToken, fetchImpl);
-  const gsc = new GscApi(googleToken, fetchImpl);
+  const google =
+    deps.google ??
+    createGoogleIdentity({
+      clientId: config.googleClientId,
+      clientSecret: config.googleClientSecret,
+      requestDataAccess: !config.googleCredentialsJson,
+      fetchImpl,
+    });
+
+  // Data is read either with an optional service account or with the user's own Google account.
+  const serviceAccount = deps.serviceAccountToken ?? (config.googleCredentialsJson ? serviceAccountTokenProvider(config.googleCredentialsJson) : undefined);
+  const userTokens = new UserTokenCache((refreshToken) => google.refresh(refreshToken));
+  const apisFor = (authInfo?: AuthInfo) => {
+    const grt = authInfo?.extra?.googleRefreshToken;
+    const provider: AccessTokenProvider =
+      serviceAccount ??
+      (typeof grt === "string"
+        ? userTokens.provider(grt)
+        : async () => {
+            throw new Error("This session has no Google access. Disconnect and reconnect the connector.");
+          });
+    return { ga: new Ga4Api(provider, fetchImpl), gsc: new GscApi(provider, fetchImpl) };
+  };
 
   const tokenServices = new Map<string, TokenService>();
   const tokens = (issuer: string) => {
@@ -59,12 +80,12 @@ export function createApp(deps: AppDeps): Hono {
       config,
       tokens,
       clients,
-      google: deps.google ?? createGoogleIdentity(config.googleClientId, config.googleClientSecret, fetchImpl),
+      google,
     }),
   );
 
   const mcp = createMcpHandler(
-    (server) => registerTools(server, { ga, gsc, defaultPropertyId: config.ga4PropertyId, defaultSiteUrl: config.gscSiteUrl }),
+    (server) => registerTools(server, { apisFor, defaultPropertyId: config.ga4PropertyId, defaultSiteUrl: config.gscSiteUrl }),
     {
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       instructions:
@@ -85,7 +106,7 @@ export function createApp(deps: AppDeps): Hono {
         scopes: claims.scope.split(" ").filter(Boolean),
         expiresAt: claims.exp,
         resource: new URL(resource),
-        extra: { email: claims.sub },
+        extra: { email: claims.sub, ...(claims.grt ? { googleRefreshToken: claims.grt } : {}) },
       };
     } catch {
       return undefined;

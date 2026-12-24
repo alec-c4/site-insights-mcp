@@ -20,7 +20,10 @@ export interface Config {
   allowLoopbackRedirects: boolean;
   /** Hosts allowed to serve Client ID Metadata Documents (CIMD). */
   allowedClientIdHosts: string[];
-  /** Service account credentials JSON used to read GA4 and Search Console. */
+  /**
+   * Optional service account credentials JSON. When set, data is read with the
+   * service account; otherwise with the signed-in user's own Google account.
+   */
   googleCredentialsJson?: string;
   /** Default GA4 property ID (numeric). */
   ga4PropertyId?: string;

@@ -9,12 +9,14 @@ import { EncryptJWT, SignJWT, jwtDecrypt, jwtVerify, type JWTPayload } from "jos
  * the secret invalidates everything at once.
  */
 
-export type SealedPurpose = "authz_request" | "google_state" | "code" | "refresh";
+export type SealedPurpose = "authz_request" | "google_state" | "code" | "refresh" | "access";
 
 export interface AccessTokenClaims {
   sub: string;
   client_id: string;
   scope: string;
+  /** The user's Google refresh token, when data is read as the user. */
+  grt?: string;
 }
 
 export class TokenService {
@@ -30,26 +32,30 @@ export class TokenService {
     this.encKey = new Uint8Array(hkdfSync("sha256", ikm, "site-insights-mcp", "jwe-a256gcm", 32));
   }
 
+  /**
+   * Access tokens are encrypted, not just signed, because they can carry the
+   * user's Google refresh token. Only this server can read them.
+   */
   async signAccessToken(claims: AccessTokenClaims, audience: string, ttlSeconds: number): Promise<string> {
-    return new SignJWT({ client_id: claims.client_id, scope: claims.scope })
-      .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+    return new EncryptJWT({ client_id: claims.client_id, scope: claims.scope, ...(claims.grt ? { grt: claims.grt } : {}), pur: "access" })
+      .setProtectedHeader({ alg: "dir", enc: "A256GCM", typ: "at+jwt" })
       .setIssuer(this.issuer)
       .setAudience(audience)
       .setSubject(claims.sub)
       .setIssuedAt()
       .setExpirationTime(`${ttlSeconds}s`)
       .setJti(crypto.randomUUID())
-      .sign(this.signKey);
+      .encrypt(this.encKey);
   }
 
   async verifyAccessToken(token: string, audience: string): Promise<AccessTokenClaims & { exp: number }> {
-    const { payload, protectedHeader } = await jwtVerify(token, this.signKey, {
+    const { payload } = await jwtDecrypt(token, this.encKey, {
       issuer: this.issuer,
       audience,
-      algorithms: ["HS256"],
-      typ: "at+jwt",
+      keyManagementAlgorithms: ["dir"],
+      contentEncryptionAlgorithms: ["A256GCM"],
     });
-    if (protectedHeader.typ !== "at+jwt") throw new Error("wrong token type");
+    if (payload.pur !== "access") throw new Error("wrong token type");
     if (typeof payload.sub !== "string" || typeof payload.client_id !== "string" || typeof payload.exp !== "number") {
       throw new Error("malformed access token");
     }
@@ -57,6 +63,7 @@ export class TokenService {
       sub: payload.sub,
       client_id: payload.client_id,
       scope: typeof payload.scope === "string" ? payload.scope : "",
+      grt: typeof payload.grt === "string" ? payload.grt : undefined,
       exp: payload.exp,
     };
   }

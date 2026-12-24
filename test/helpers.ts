@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createApp } from "../src/create-app.js";
 import { loadConfig } from "../src/config.js";
-import type { GoogleIdentity } from "../src/oauth/google-identity.js";
+import { GoogleGrantRevokedError, type GoogleIdentity } from "../src/oauth/google-identity.js";
 
 export const BASE = "https://mcp.example.com";
 export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -20,11 +20,21 @@ export function testConfig(overrides: Record<string, string> = {}) {
   });
 }
 
-/** A fake Google sign-in: the "code" is the e-mail address to sign in as. */
+/** Google refresh tokens that the fake treats as revoked. */
+export const revokedGoogleTokens = new Set<string>();
+
+/**
+ * A fake Google sign-in: the "code" is the e-mail address to sign in as. The
+ * user's Google refresh token is "grt-<email>", and its access token "gat-<email>".
+ */
 export const fakeGoogle: GoogleIdentity = {
   authorizationUrl: ({ redirectUri, state, nonce }) =>
     `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ redirect_uri: redirectUri, state, nonce })}`,
-  signIn: async ({ code }) => ({ email: code.toLowerCase() }),
+  signIn: async ({ code }) => ({ email: code.toLowerCase(), refreshToken: `grt-${code.toLowerCase()}`, scopes: [] }),
+  refresh: async (refreshToken) => {
+    if (revokedGoogleTokens.has(refreshToken)) throw new GoogleGrantRevokedError("revoked");
+    return { accessToken: refreshToken.replace(/^grt-/, "gat-"), expiresIn: 3600 };
+  },
 };
 
 export function pkce() {
@@ -33,11 +43,11 @@ export function pkce() {
   return { verifier, challenge };
 }
 
-export function makeApp(opts: { fetch?: typeof fetch; config?: ReturnType<typeof testConfig> } = {}) {
+export function makeApp(opts: { fetch?: typeof fetch; config?: ReturnType<typeof testConfig>; serviceAccount?: boolean } = {}) {
   return createApp({
     config: opts.config ?? testConfig(),
     google: fakeGoogle,
-    googleToken: async () => "google-access-token",
+    ...(opts.serviceAccount ? { serviceAccountToken: async () => "service-account-token" } : {}),
     fetch: opts.fetch ?? (async () => new Response("{}", { status: 404 })),
   });
 }

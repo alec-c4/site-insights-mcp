@@ -4,13 +4,13 @@ A **read-only remote MCP server** with insights about your website, deployed to 
 
 Ask your agent which pages people read, where they come from, what they search for to find you, and which queries are one good page away from page one of Google.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Falec-c4%2Fsite-insights-mcp&env=AUTH_SECRET,GOOGLE_OAUTH_CLIENT_ID,GOOGLE_OAUTH_CLIENT_SECRET,ALLOWED_EMAILS,GOOGLE_SERVICE_ACCOUNT_JSON,GA4_PROPERTY_ID,GSC_SITE_URL&envDescription=See%20.env.example%20for%20what%20each%20variable%20is&envLink=https%3A%2F%2Fgithub.com%2Falec-c4%2Fsite-insights-mcp%2Fblob%2Fmain%2F.env.example)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Falec-c4%2Fsite-insights-mcp&env=AUTH_SECRET,GOOGLE_OAUTH_CLIENT_ID,GOOGLE_OAUTH_CLIENT_SECRET,ALLOWED_EMAILS,GA4_PROPERTY_ID,GSC_SITE_URL&envDescription=See%20.env.example%20for%20what%20each%20variable%20is&envLink=https%3A%2F%2Fgithub.com%2Falec-c4%2Fsite-insights-mcp%2Fblob%2Fmaster%2F.env.example)
 
 - **Remote, not local:** one HTTPS endpoint, works from claude.ai, Claude Desktop, mobile and Claude Code.
 - **Private by default:** the endpoint is public, the data is not. A built-in OAuth 2.1 server lets in only the Google accounts you list.
-- **Read-only twice over:** the Google service account has read-only scopes and read-only roles, and the server has no tool that writes anything.
+- **Your own access, read-only:** data is read with your Google account and read-only scopes (`analytics.readonly`, `webmasters.readonly`), and no tool writes anything.
 - **No database:** every token is signed or encrypted with your `AUTH_SECRET`. Runs on Vercel's free tier.
-- **Nothing private in the repo:** keys, property IDs and site URLs live only in environment variables.
+- **Nothing private in the repo:** client secrets, property IDs and site URLs live only in environment variables.
 
 ## Tools
 
@@ -22,7 +22,7 @@ Ask your agent which pages people read, where they come from, what they search f
 | `ga_countries` | Visitors by country (optionally by language). |
 | `ga_run_report` | Any GA4 Data API report: your dimensions, metrics, filters and sort. |
 | `ga_metadata` | Dimension and metric names available on the property, custom ones included. |
-| `gsc_list_sites` | Search Console properties the service account can read. |
+| `gsc_list_sites` | Search Console properties your account can read. |
 | `gsc_top_queries` | Queries with clicks, impressions, CTR and average position. |
 | `gsc_opportunities` | Queries with impressions at positions 4 to 20 or low CTR, with the ranking page. |
 | `gsc_search_analytics` | Any Search Console query: dimensions, filters, search type. |
@@ -32,73 +32,67 @@ Every tool takes either `days` (default 28) or `startDate` / `endDate`. GA4 peri
 ## How access works
 
 ```
-Claude ──OAuth 2.1 + PKCE──▶ this server ──"Sign in with Google" (openid email)──▶ Google
+Claude ──OAuth 2.1 + PKCE──▶ this server ──"Sign in with Google" (email + read-only analytics scopes)──▶ Google
                                │  allowlist check (ALLOWED_EMAILS)
                                ▼
-                       service account (read-only) ──▶ GA4 Data API, Search Console API
+                 your Google refresh token, encrypted inside the MCP tokens
+                               ▼
+                       GA4 Data API, Search Console API (read-only)
 ```
 
 1. Claude finds the server's OAuth metadata (RFC 9728 / RFC 8414) and registers itself, either with a Client ID Metadata Document from an allowed host or with Dynamic Client Registration (RFC 7591).
-2. You see a consent page, then sign in with Google. The server asks Google only for your e-mail address.
-3. If the address is on `ALLOWED_EMAILS`, the client gets a one-hour access token bound to this server's `/mcp` URL and a 30-day refresh token. Refresh tokens rotate on every use.
-4. Analytics data is read with a **separate service account**, so your personal Google token is never stored and never needs analytics scopes.
+2. You see a consent page, then sign in with Google and allow read-only access to Analytics and Search Console.
+3. If your address is on `ALLOWED_EMAILS`, the client gets a one-hour access token bound to this server's `/mcp` URL and a 30-day refresh token. Refresh tokens rotate on every use.
+4. Your Google refresh token is never stored on the server. It travels inside those tokens, encrypted with `AUTH_SECRET` (AES-256-GCM), so the MCP client holds it but cannot read it. The server turns it into short-lived Google access tokens when a tool runs.
 
 Redirect URIs are allowlisted on the server, not only per client: by default only `https://claude.ai/api/mcp/auth_callback` and loopback addresses (for Claude Code) can receive a code.
 
-**Revoking access:** remove an address from `ALLOWED_EMAILS` (its tokens stop working on the next request), or change `AUTH_SECRET` to sign everyone out.
+**Revoking access:** remove an address from `ALLOWED_EMAILS` (its tokens stop working on the next request), change `AUTH_SECRET` to sign everyone out, or remove the app in your Google account's third-party access settings (the client is asked to sign in again).
 
 **Trade-off of having no database:** an authorization code is valid for two minutes and protected by PKCE, but the server cannot remember that a code was already used, and an old refresh token keeps working until it expires. If you need strict one-time codes or per-session revocation, add a store (for example Redis from the Vercel Marketplace) in `src/oauth/server.ts`.
 
+**Service account instead (optional):** if you set `GOOGLE_SERVICE_ACCOUNT_JSON`, data is read with that service account and sign-in asks Google only for your e-mail address. Note that GA4 and Search Console have been refusing to add new service accounts as users since spring 2026 ("This email doesn't match a Google Account"), so the default is your own account.
+
 ## Setup
 
-You need a Google account with access to the GA4 property and the Search Console property, and a Vercel account.
+You need a Google account that can read the GA4 property and the Search Console property, and a Vercel account.
 
 ### 1. Google Cloud project and APIs
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project (or pick one).
-2. In **APIs & Services → Library**, enable **Google Analytics Data API** and **Google Search Console API**.
+2. In **APIs & Services → Library**, enable **Google Analytics Data API** and **Google Search Console API**. If the search box does not find them by name, search for `analyticsdata.googleapis.com` and `searchconsole.googleapis.com`.
 
-### 2. Service account for reading data
-
-1. **IAM & Admin → Service Accounts → Create service account.** No project roles are needed.
-2. Open the account, **Keys → Add key → Create new key → JSON**. Keep the file safe; you will paste its contents into Vercel.
-   If your organization blocks key creation (`iam.disableServiceAccountKeyCreation`), use a project outside that organization.
-3. Copy the service account's e-mail address (`…@….iam.gserviceaccount.com`).
-4. **GA4:** Admin → **Property access management** → **+** → add the service account e-mail with the **Viewer** role.
-5. **Search Console:** Settings → **Users and permissions** → **Add user** → the service account e-mail with **Restricted** permission.
-
-### 3. OAuth client for signing in
+### 2. OAuth consent screen and client
 
 1. **Google Auth Platform → Branding:** set an app name and support e-mail.
-2. **Audience:** user type **External**. Either **Publish app** (with only the `openid` and `email` scopes Google does not require verification) or keep it in testing and add your own address under **Test users**.
-3. **Clients → Create client → Web application.** Add the authorized redirect URI `https://<your-deployment>/oauth/google/callback`. You can add it after the first deploy, once you know the domain.
-4. Copy the client ID and secret.
+2. **Audience:** user type **External**, then **Publish app** (move it to *In production*). Without publishing, Google expires the sign-in after 7 days. The app stays unverified, so Google shows an "app isn't verified" screen once when you sign in: choose **Advanced → Go to … (unsafe)**. Unverified apps are limited to 100 users, which is plenty for personal use.
+3. **Data Access → Add or remove scopes:** add `.../auth/analytics.readonly` and `.../auth/webmasters.readonly` (plus `openid` and `email`, which are there by default).
+4. **Clients → Create client → Web application.** Add the authorized redirect URI `https://<your-deployment>/oauth/google/callback`. Copy the client ID and secret right away; the secret is shown only once.
 
-### 4. Deploy to Vercel
+### 3. Deploy to Vercel
 
 Click **Deploy with Vercel** above, or import the repository in Vercel, and set the environment variables:
 
 | Variable | Value |
 | --- | --- |
 | `AUTH_SECRET` | `openssl rand -base64 32` |
-| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | from step 3 |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | from step 2 |
 | `ALLOWED_EMAILS` | your Google address; several can be comma-separated |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | contents of the key file from step 2 |
-| `GA4_PROPERTY_ID` | the numeric property ID (Admin → Property details), not `G-XXXX` |
+| `GA4_PROPERTY_ID` | the numeric property ID (GA4 Admin → Property details), not `G-XXXX` |
 | `GSC_SITE_URL` | `sc-domain:example.com` or `https://example.com/` |
 
 Optional variables are described in [`.env.example`](.env.example). The production domain is detected automatically; set `PUBLIC_URL` if you use another domain.
 
 Open `https://<your-deployment>/`: it should answer with the server name and its MCP URL.
 
-### 5. Connect to Claude
+### 4. Connect to Claude
 
-**Settings → Connectors → Add custom connector**, paste `https://<your-deployment>/mcp`, then **Connect**, approve the consent page and sign in with an allowed Google account. Leave the advanced OAuth client fields empty.
+**Settings → Connectors → Add custom connector**, paste `https://<your-deployment>/mcp`, then **Connect**, approve the consent page, sign in with an allowed Google account and allow read-only access. Leave the advanced OAuth client fields empty.
 
 For Claude Code:
 
 ```bash
-claude mcp add --transport http analytics https://<your-deployment>/mcp
+claude mcp add --transport http site-insights https://<your-deployment>/mcp
 ```
 
 Then try: *"Use site_snapshot for the last 28 days and suggest five topics worth writing about."*
@@ -134,10 +128,8 @@ scripts/dev.ts         local development server
 ## Adding a data source
 
 1. Add an API client next to `src/google/` (or a new folder), taking an access-token provider and `fetch` so it can be tested with a fake.
-2. Register its tools in `src/tools/`, marked read-only, with a zod input schema.
-3. Add its environment variables to `src/config.ts` and `.env.example`, and tests under `test/`.
-
-Authentication, tokens and the allowlist need no changes.
+2. Register its tools in `src/tools/`, marked read-only, with a zod input schema. Get API clients for the caller with `apisFor(ctx.http?.authInfo)`.
+3. If it needs more Google scopes, add them to `GOOGLE_DATA_SCOPES` in `src/google/client.ts`; add its environment variables to `src/config.ts` and `.env.example`, and tests under `test/`.
 
 ## License
 
